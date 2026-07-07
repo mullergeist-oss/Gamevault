@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+<title>GameVault</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dexie/4.2.0/dexie.min.js"></script>
+<style>
+  :root{
+    --bg: #08080d;
+    --accent-a: #6d5efc;
+    --accent-b: #4f8bff;
+    --success: #30d158;
+    --gold: #ffd60a;
+    --danger: #ff453a;
+  }
+  * { -webkit-tap-highlight-color: transparent; }
+  html, body {
+    background: var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+    overscroll-behavior-y: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  ::-webkit-scrollbar { display: none; }
+
+  .safe-top { padding-top: env(safe-area-inset-top); }
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+
+  .bg-glow {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 60% 40% at 20% 0%, rgba(109,94,252,0.35), transparent 60%),
+      radial-gradient(ellipse 50% 35% at 90% 15%, rgba(79,139,255,0.25), transparent 60%),
+      radial-gradient(ellipse 60% 40% at 50% 100%, rgba(48,209,88,0.10), transparent 60%);
+  }
+
+  .glass {
+    background: rgba(255,255,255,0.055);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid rgba(255,255,255,0.09);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.06);
+  }
+
+  .glass-strong {
+    background: rgba(255,255,255,0.09);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    backdrop-filter: blur(30px) saturate(180%);
+    border: 1px solid rgba(255,255,255,0.14);
+  }
+
+  .tabbar {
+    background: rgba(14,14,20,0.72);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    backdrop-filter: blur(30px) saturate(180%);
+    border-top: 1px solid rgba(255,255,255,0.08);
+  }
+
+  .press { transition: transform .15s cubic-bezier(.2,.8,.2,1), opacity .15s; }
+  .press:active { transform: scale(0.95); opacity: 0.8; }
+
+  .card-press { transition: transform .25s cubic-bezier(.2,.8,.2,1); }
+  .card-press:active { transform: scale(0.96); }
+
+  .no-scrollbar::-webkit-scrollbar{ display:none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+  .fade-in { animation: fadeIn .45s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes fadeIn { from { opacity:0; transform: translateY(10px);} to {opacity:1; transform: translateY(0);} }
+
+  .ring-anim { transition: stroke-dashoffset 1.2s cubic-bezier(.2,.8,.2,1); }
+
+  .section { display:none; }
+  .section.active { display:block; }
+
+  .tab-icon { transition: transform .2s ease, opacity .2s ease; }
+  .tab-active .tab-icon { transform: translateY(-2px) scale(1.05); }
+
+  .status-pill {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    padding: 3px 9px;
+    border-radius: 999px;
+    backdrop-filter: blur(10px);
+  }
+
+  /* --- V2: Suche / Toast / Spinner --- */
+  .search-input {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .search-input:focus { outline: none; border-color: rgba(109,94,252,0.6); background: rgba(255,255,255,0.09); }
+
+  .spinner {
+    width: 18px; height: 18px;
+    border: 2px solid rgba(255,255,255,0.15);
+    border-top-color: #8a8dfc;
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #toast {
+    position: fixed;
+    left: 50%; bottom: 110px;
+    transform: translateX(-50%) translateY(20px);
+    opacity: 0;
+    pointer-events: none;
+    transition: all .35s cubic-bezier(.2,.8,.2,1);
+    z-index: 60;
+    white-space: nowrap;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .result-row { transition: background .15s ease; }
+  .result-row:active { background: rgba(255,255,255,0.06); }
+
+  .skeleton {
+    background: linear-gradient(100deg, rgba(255,255,255,0.05) 30%, rgba(255,255,255,0.1) 50%, rgba(255,255,255,0.05) 70%);
+    background-size: 200% 100%;
+    animation: shimmer 1.3s infinite;
+  }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+</style>
+</head>
+<body class="text-white min-h-screen">
+
+<div class="bg-glow"></div>
+
+<!-- APP ROOT -->
+<div class="relative z-10 max-w-md mx-auto min-h-screen flex flex-col">
+
+  <!-- HEADER -->
+  <header class="safe-top px-5 pt-4 pb-3 flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <div class="w-8 h-8 rounded-[10px] flex items-center justify-center" style="background:linear-gradient(135deg,var(--accent-a),var(--accent-b));">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><circle cx="8" cy="12" r="1.4" fill="white" stroke="none"/><circle cx="16" cy="10.5" r="1.1" fill="white" stroke="none"/><circle cx="17.5" cy="13" r="1.1" fill="white" stroke="none"/></svg>
+      </div>
+      <h1 class="text-[19px] font-bold tracking-tight">GameVault</h1>
+    </div>
+    <button class="press w-9 h-9 rounded-full glass flex items-center justify-center">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="white" stroke-opacity="0.85" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </header>
+
+  <!-- MAIN SCROLL AREA -->
+  <main class="flex-1 overflow-y-auto no-scrollbar px-5 pb-32" id="main-scroll">
+
+    <!-- ===================== DASHBOARD ===================== -->
+    <section id="tab-dashboard" class="section active">
+
+      <!-- HERO PROGRESS CARD -->
+      <div class="glass-strong rounded-[28px] p-5 mt-2 fade-in">
+        <div class="flex items-center gap-5">
+          <div class="relative shrink-0" style="width:96px;height:96px;">
+            <svg width="96" height="96" viewBox="0 0 96 96" class="-rotate-90">
+              <circle cx="48" cy="48" r="42" stroke="rgba(255,255,255,0.08)" stroke-width="8" fill="none"/>
+              <circle id="ring" cx="48" cy="48" r="42" stroke="url(#grad)" stroke-width="8" fill="none" stroke-linecap="round"
+                stroke-dasharray="264" stroke-dashoffset="264" class="ring-anim"/>
+              <defs>
+                <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#6d5efc"/>
+                  <stop offset="100%" stop-color="#4f8bff"/>
+                </linearGradient>
+              </defs>
+            </svg>
+            <div class="absolute inset-0 flex flex-col items-center justify-center">
+              <span id="ring-percent" class="text-lg font-bold">0%</span>
+            </div>
+          </div>
+          <div class="flex-1">
+            <p class="text-[13px] text-white/50 font-medium mb-1">Dein Fortschritt</p>
+            <p class="text-[21px] font-bold leading-tight" id="progress-text">0 / 0 Spiele</p>
+            <p class="text-[13px] text-white/40 mt-1">abgeschlossen</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 mt-5">
+          <div class="glass rounded-2xl py-2.5 text-center">
+            <p class="text-[17px] font-bold" id="stat-total">0</p>
+            <p class="text-[10.5px] text-white/45 font-medium mt-0.5">Gesamt</p>
+          </div>
+          <div class="glass rounded-2xl py-2.5 text-center">
+            <p class="text-[17px] font-bold" style="color:var(--success)" id="stat-playing">0</p>
+            <p class="text-[10.5px] text-white/45 font-medium mt-0.5">Aktiv</p>
+          </div>
+          <div class="glass rounded-2xl py-2.5 text-center">
+            <p class="text-[17px] font-bold" style="color:var(--gold)" id="stat-backlog">0</p>
+            <p class="text-[10.5px] text-white/45 font-medium mt-0.5">Backlog</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- QUICK ACTIONS -->
+      <div class="flex gap-3 mt-4 fade-in" style="animation-delay:.05s">
+        <button id="qa-add-game" class="press flex-1 glass rounded-2xl py-3 flex items-center justify-center gap-2">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <span class="text-[13.5px] font-semibold">Spiel hinzufügen</span>
+        </button>
+        <button id="qa-dice" class="press w-14 glass rounded-2xl flex items-center justify-center" style="background:linear-gradient(135deg, rgba(109,94,252,0.35), rgba(79,139,255,0.25));">
+          <span class="text-[20px]">🎲</span>
+        </button>
+      </div>
+
+      <!-- JETZT SPIELEN -->
+      <div class="mt-7 fade-in" style="animation-delay:.1s">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-[16px] font-bold">Jetzt spielen</h2>
+          <span class="text-[12px] text-white/40 font-medium">Alle</span>
+        </div>
+        <div id="playing-scroll" class="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5" style="scroll-snap-type:x mandatory;"></div>
+      </div>
+
+      <!-- FAVORITEN -->
+      <div class="mt-7 fade-in" style="animation-delay:.15s">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-[16px] font-bold">Favoriten</h2>
+          <span class="text-[12px] text-white/40 font-medium">Alle</span>
+        </div>
+        <div id="fav-scroll" class="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5" style="scroll-snap-type:x mandatory;"></div>
+      </div>
+
+      <!-- ZULETZT HINZUGEFÜGT -->
+      <div class="mt-7 fade-in" style="animation-delay:.2s">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-[16px] font-bold">Zuletzt hinzugefügt</h2>
+          <span class="text-[12px] text-white/40 font-medium">Alle</span>
+        </div>
+        <div id="recent-scroll" class="flex gap-3 overflow-x-auto no-scrollbar -mx-5 px-5" style="scroll-snap-type:x mandatory;"></div>
+      </div>
+
+    </section>
+
+    <!-- ===================== PLACEHOLDER TABS ===================== -->
+    <section id="tab-library" class="section placeholder-tab" data-icon="📚" data-title="Bibliothek" data-text="Deine komplette Spielesammlung mit Drag & Drop-Sortierung kommt in Version 2."></section>
+    <section id="tab-search" class="section">
+      <div class="pt-2 fade-in">
+        <h2 class="text-[19px] font-bold mb-3">Spiel hinzufügen</h2>
+
+        <div class="relative">
+          <svg class="absolute left-4 top-1/2 -translate-y-1/2" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="search-input" type="text" inputmode="search" placeholder="z.B. Elden Ring..."
+            class="search-input w-full rounded-2xl py-3.5 pl-11 pr-11 text-[15px] font-medium" autocomplete="off">
+          <div id="search-spinner" class="absolute right-4 top-1/2 -translate-y-1/2 hidden"><div class="spinner"></div></div>
+        </div>
+
+        <div id="search-results" class="mt-4 flex flex-col gap-2"></div>
+
+        <!-- API-Key Hinweis / Eingabe -->
+        <div id="apikey-box" class="hidden glass rounded-2xl p-4 mt-4">
+          <p class="text-[13.5px] font-semibold mb-1">RAWG-API-Key benötigt</p>
+          <p class="text-[12.5px] text-white/50 leading-relaxed mb-3">Für die Live-Suche brauchst du einen kostenlosen Key von <span class="text-[#8a8dfc] font-semibold">rawg.io/apidocs</span>. Trag ihn hier einmalig ein — er wird nur lokal auf deinem iPhone gespeichert.</p>
+          <div class="flex gap-2">
+            <input id="apikey-input" type="text" placeholder="API-Key einfügen" class="search-input flex-1 rounded-xl py-2.5 px-3 text-[13px]">
+            <button id="apikey-save" class="press px-4 rounded-xl text-[13px] font-bold" style="background:linear-gradient(135deg,var(--accent-a),var(--accent-b));">Sichern</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="tab-stats" class="section placeholder-tab" data-icon="📊" data-title="Statistiken" data-text="Durchschnittsbewertung, Lieblingsgenre & Backlog-Analyse folgen in einer späteren Version."></section>
+    <section id="tab-settings" class="section placeholder-tab" data-icon="⚙️" data-title="Einstellungen" data-text="Dark/Light Mode, Sprache und JSON-Import/Export folgen ganz am Ende."></section>
+
+  </main>
+
+  <!-- TAB BAR -->
+  <nav class="tabbar fixed bottom-0 left-0 right-0 safe-bottom">
+    <div class="max-w-md mx-auto flex items-center justify-around py-2.5 px-2">
+      <button class="tabbtn press flex flex-col items-center gap-1 py-1 px-3 tab-active" data-tab="dashboard">
+        <svg class="tab-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>
+        <span class="text-[10px] font-semibold">Start</span>
+      </button>
+      <button class="tabbtn press flex flex-col items-center gap-1 py-1 px-3 opacity-45" data-tab="library">
+        <svg class="tab-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span class="text-[10px] font-semibold">Bibliothek</span>
+      </button>
+      <button class="tabbtn press flex flex-col items-center justify-center -mt-5" data-tab="search">
+        <div class="w-12 h-12 rounded-full flex items-center justify-center shadow-lg" style="background:linear-gradient(135deg,var(--accent-a),var(--accent-b)); box-shadow:0 6px 18px rgba(109,94,252,0.5);">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+        </div>
+      </button>
+      <button class="tabbtn press flex flex-col items-center gap-1 py-1 px-3 opacity-45" data-tab="stats">
+        <svg class="tab-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M12 20V4M20 20v-7"/></svg>
+        <span class="text-[10px] font-semibold">Statistik</span>
+      </button>
+      <button class="tabbtn press flex flex-col items-center gap-1 py-1 px-3 opacity-45" data-tab="settings">
+        <svg class="tab-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="text-[10px] font-semibold">Mehr</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- TOAST -->
+  <div id="toast" class="glass-strong rounded-full px-4 py-2.5 flex items-center gap-2 text-[13px] font-semibold"></div>
+
+</div>
+
+<!-- Kritisches UI-Script: läuft unabhängig, damit Navigation IMMER funktioniert,
+     selbst wenn Dexie/RAWG später einen Fehler werfen -->
+<script>
+  document.querySelectorAll(".placeholder-tab").forEach(sec=>{
+    sec.innerHTML = `
+      <div class="flex flex-col items-center justify-center text-center pt-28 fade-in">
+        <div class="w-20 h-20 rounded-[26px] glass-strong flex items-center justify-center text-[34px] mb-5">${sec.dataset.icon}</div>
+        <h2 class="text-[19px] font-bold mb-2">${sec.dataset.title}</h2>
+        <p class="text-[13.5px] text-white/45 max-w-[260px] leading-relaxed">${sec.dataset.text}</p>
+      </div>`;
+  });
+
+  document.querySelectorAll(".tabbtn").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+      document.querySelectorAll(".tabbtn").forEach(b=>{
+        b.classList.remove("tab-active");
+        if(b.dataset.tab !== "search") b.classList.add("opacity-45");
+      });
+      btn.classList.add("tab-active");
+      btn.classList.remove("opacity-45");
+
+      document.querySelectorAll(".section").forEach(s=>s.classList.remove("active"));
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      document.getElementById("main-scroll").scrollTo({top:0, behavior:"smooth"});
+
+      if(btn.dataset.tab === "search"){
+        setTimeout(()=>{
+          const si = document.getElementById("search-input");
+          if(si) si.focus();
+        }, 350);
+      }
+    });
+  });
+
+  let toastTimer;
+  function showToast(text){
+    const t = document.getElementById("toast");
+    t.textContent = text;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(()=>t.classList.remove("show"), 2400);
+  }
+
+  // Dashboard-Quick-Actions
+  const qaAddGame = document.getElementById("qa-add-game");
+  if(qaAddGame){
+    qaAddGame.addEventListener("click", ()=>{
+      document.querySelector('.tabbtn[data-tab="search"]').click();
+    });
+  }
+  const qaDice = document.getElementById("qa-dice");
+  if(qaDice){
+    qaDice.addEventListener("click", ()=>{
+      showToast("🎲 Würfel-Funktion kommt in einer späteren Version");
+    });
+  }
+</script>
+
+<script>
+// ===========================================================
+// DATENBANK (Dexie.js / IndexedDB) — ersetzt die V1-Dummy-Liste
+// ===========================================================
+const db = typeof Dexie !== "undefined" ? new Dexie("GameVaultDB") : null;
+if(db){
+  db.version(1).stores({
+    games: "id, status, fav, title, added",
+    meta: "key"
+  });
+}
+
+// Dummy-Startbibliothek — wird nur beim allerersten Start einmalig angelegt
+const SEED_GAMES = [
+  { id:-1, title:"Elden Ring", dev:"FromSoftware", genre:"RPG", status:"playing", rating:5, fav:true, cover:["#8a5cf6","#3b1e6b"], added:"2026-06-28", image:null, isSeed:true },
+  { id:-2, title:"Hades II", dev:"Supergiant Games", genre:"Roguelike", status:"playing", rating:4, fav:true, cover:["#ff5e5e","#7a1616"], added:"2026-07-01", image:null, isSeed:true },
+  { id:-3, title:"Baldur's Gate 3", dev:"Larian Studios", genre:"RPG", status:"done", rating:5, fav:true, cover:["#f5a623","#7a4b0a"], added:"2026-05-14", image:null, isSeed:true },
+  { id:-4, title:"Hollow Knight", dev:"Team Cherry", genre:"Metroidvania", status:"done", rating:5, fav:false, cover:["#4f8bff","#0f1e4a"], added:"2026-04-02", image:null, isSeed:true },
+  { id:-5, title:"Cyberpunk 2077", dev:"CD Projekt Red", genre:"Action-RPG", status:"backlog", rating:0, fav:false, cover:["#ffe14d","#8a5a00"], added:"2026-07-04", image:null, isSeed:true },
+  { id:-6, title:"God of War Ragnarök", dev:"Santa Monica Studio", genre:"Action", status:"backlog", rating:0, fav:true, cover:["#6d6d6d","#1a1a1a"], added:"2026-07-03", image:null, isSeed:true },
+  { id:-7, title:"Persona 5 Royal", dev:"Atlus", genre:"JRPG", status:"wishlist", rating:0, fav:false, cover:["#ff2d55","#3a0a15"], added:"2026-06-20", image:null, isSeed:true },
+  { id:-8, title:"Disco Elysium", dev:"ZA/UM", genre:"RPG", status:"dropped", rating:3, fav:false, cover:["#30d158","#0a3a1a"], added:"2026-03-11", image:null, isSeed:true },
+  { id:-9, title:"Stardew Valley", dev:"ConcernedApe", genre:"Simulation", status:"done", rating:4, fav:false, cover:["#ffb703","#5a3a00"], added:"2026-02-18", image:null, isSeed:true },
+  { id:-10, title:"Final Fantasy VII Rebirth", dev:"Square Enix", genre:"JRPG", status:"backlog", rating:0, fav:false, cover:["#5e9eff","#0a1a3a"], added:"2026-06-30", image:null, isSeed:true },
+];
+
+const FALLBACK_PALETTE = [["#8a5cf6","#3b1e6b"],["#ff5e5e","#7a1616"],["#f5a623","#7a4b0a"],["#4f8bff","#0f1e4a"],["#30d158","#0a3a1a"],["#ff2d55","#3a0a15"]];
+
+async function seedIfEmpty(){
+  const count = await db.games.count();
+  if(count === 0){
+    await db.games.bulkAdd(SEED_GAMES);
+  }
+}
+
+function initials(title){
+  return title.split(" ").filter(w=>w.length>1||/[0-9]/.test(w)).slice(0,2).map(w=>w[0]).join("").toUpperCase();
+}
+
+function gameCard(g, {wide=false}={}){
+  const badge = {
+    playing: `<span class="status-pill" style="background:rgba(48,209,88,0.18); color:#30d158;">Spiele ich</span>`,
+    done: `<span class="status-pill" style="background:rgba(255,214,10,0.18); color:#ffd60a;">Durchgespielt</span>`,
+    backlog: `<span class="status-pill" style="background:rgba(255,255,255,0.12); color:rgba(255,255,255,0.7);">Backlog</span>`,
+    wishlist: `<span class="status-pill" style="background:rgba(79,139,255,0.18); color:#4f8bff;">Wunschliste</span>`,
+    dropped: `<span class="status-pill" style="background:rgba(255,69,58,0.18); color:#ff453a;">Abgebrochen</span>`,
+  }[g.status];
+
+  const stars = g.rating > 0 ? `<div class="flex items-center gap-0.5 mt-1">${"★".repeat(g.rating)}${"☆".repeat(5-g.rating)}</div>` : "";
+
+  const coverInner = g.image
+    ? `<img src="${g.image}" loading="lazy" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">`
+    : `<span class="font-black text-white/90" style="font-size:${wide?34:28}px; letter-spacing:-1px;">${initials(g.title)}</span>`;
+
+  const bg = g.image ? "#151520" : `linear-gradient(145deg, ${g.cover[0]}, ${g.cover[1]})`;
+
+  return `
+  <div class="card-press shrink-0 rounded-[22px] overflow-hidden glass" style="width:${wide?152:132}px; scroll-snap-align:start;">
+    <div class="relative flex items-center justify-center" style="height:${wide?152:120}px; background:${bg};">
+      ${coverInner}
+      ${g.fav ? `<div class="absolute top-2 right-2 w-6 h-6 rounded-full flex items-center justify-center" style="background:rgba(0,0,0,0.35); backdrop-filter:blur(6px);"><svg width="12" height="12" viewBox="0 0 24 24" fill="#ffd60a" stroke="#ffd60a"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 21 12 17.27 5.82 21 7 14.14l-5-4.87 6.91-1.01z"/></svg></div>` : ``}
+      <div class="absolute top-2 left-2">${badge}</div>
+    </div>
+    <div class="p-2.5">
+      <p class="text-[13px] font-bold leading-tight truncate">${g.title}</p>
+      <p class="text-[11px] text-white/40 font-medium truncate mt-0.5">${g.dev || "Unbekannt"}</p>
+      <p class="text-[10px] text-white/50" style="color:#ffd60a;">${stars}</p>
+    </div>
+  </div>`;
+}
+
+function emptyRow(text){
+  return `<div class="glass rounded-2xl px-4 py-6 text-center text-[13px] text-white/40 w-full">${text}</div>`;
+}
+
+async function render(){
+  const GAMES = await db.games.toArray();
+  const total = GAMES.length;
+  const done = GAMES.filter(g=>g.status==="done").length;
+  const playing = GAMES.filter(g=>g.status==="playing").length;
+  const backlog = GAMES.filter(g=>g.status==="backlog").length;
+  const pct = total ? Math.round((done/total)*100) : 0;
+
+  document.getElementById("progress-text").textContent = `${done} / ${total} Spiele`;
+  document.getElementById("stat-total").textContent = total;
+  document.getElementById("stat-playing").textContent = playing;
+  document.getElementById("stat-backlog").textContent = backlog;
+  document.getElementById("ring-percent").textContent = `${pct}%`;
+
+  const circumference = 264;
+  const ring = document.getElementById("ring");
+  requestAnimationFrame(()=>{
+    ring.style.strokeDashoffset = circumference - (circumference * pct / 100);
+  });
+
+  document.getElementById("playing-scroll").innerHTML =
+    GAMES.filter(g=>g.status==="playing").map(g=>gameCard(g,{wide:true})).join("") || emptyRow("Kein Spiel aktiv");
+
+  document.getElementById("fav-scroll").innerHTML =
+    GAMES.filter(g=>g.fav).map(g=>gameCard(g)).join("") || emptyRow("Noch keine Favoriten");
+
+  document.getElementById("recent-scroll").innerHTML =
+    [...GAMES].sort((a,b)=>new Date(b.added)-new Date(a.added)).slice(0,6).map(g=>gameCard(g)).join("") || emptyRow("Noch keine Spiele");
+}
+
+// Platzhalter-Screens, Tab-Navigation und Toast laufen bereits im ersten <script>-Block weiter oben.
+
+// ===========================================================
+// RAWG-API — Live-Suche
+// ===========================================================
+const RAWG_KEY_STORAGE = "gv_rawg_api_key";
+const DEFAULT_RAWG_KEY = "d5a813e4e7c14623a61e5b7712544bdd"; // dein persönlicher RAWG-Key
+function getRawgKey(){ return localStorage.getItem(RAWG_KEY_STORAGE) || DEFAULT_RAWG_KEY; }
+
+const searchInput = document.getElementById("search-input");
+const searchResults = document.getElementById("search-results");
+const searchSpinner = document.getElementById("search-spinner");
+const apikeyBox = document.getElementById("apikey-box");
+const apikeyInput = document.getElementById("apikey-input");
+
+document.getElementById("apikey-save").addEventListener("click", ()=>{
+  const val = apikeyInput.value.trim();
+  if(!val) return;
+  localStorage.setItem(RAWG_KEY_STORAGE, val);
+  apikeyBox.classList.add("hidden");
+  showToast("✅ API-Key gespeichert");
+  if(searchInput.value.trim().length >= 2) runSearch(searchInput.value.trim());
+});
+
+let searchDebounce;
+searchInput.addEventListener("input", ()=>{
+  clearTimeout(searchDebounce);
+  const q = searchInput.value.trim();
+  if(q.length < 2){ searchResults.innerHTML = ""; return; }
+  searchDebounce = setTimeout(()=>runSearch(q), 380);
+});
+
+async function runSearch(query){
+  const key = getRawgKey();
+  apikeyBox.classList.add("hidden");
+  searchSpinner.classList.remove("hidden");
+  searchResults.innerHTML = "";
+
+  let data;
+  try{
+    const res = await fetch(`https://api.rawg.io/api/games?key=${encodeURIComponent(key)}&search=${encodeURIComponent(query)}&page_size=8`);
+    if(!res.ok){
+      searchSpinner.classList.add("hidden");
+      if(res.status === 401 || res.status === 403){
+        apikeyBox.classList.remove("hidden");
+        searchResults.innerHTML = emptyRow("API-Key ungültig — bitte prüfen.");
+      } else {
+        searchResults.innerHTML = emptyRow(`RAWG-Fehler (Status ${res.status}).`);
+      }
+      return;
+    }
+    data = await res.json();
+  }catch(networkErr){
+    console.error("RAWG fetch fehlgeschlagen:", networkErr);
+    searchSpinner.classList.add("hidden");
+    searchResults.innerHTML = emptyRow("Verbindung zu RAWG nicht möglich. Falls du gerade in der Chat-Vorschau testest: das kann an der Sandbox liegen — nach dem Upload auf Vercel/GitHub sollte es funktionieren.");
+    return;
+  }
+
+  searchSpinner.classList.add("hidden");
+
+  try{
+    if(!data.results || data.results.length === 0){
+      searchResults.innerHTML = emptyRow(`Keine Treffer für „${query}“`);
+      return;
+    }
+    searchResults.innerHTML = data.results.map(r => resultRow(r)).join("");
+    document.querySelectorAll(".result-row").forEach(row=>{
+      row.addEventListener("click", ()=> addGameFromRawg(JSON.parse(decodeURIComponent(row.dataset.game))));
+    });
+  }catch(renderErr){
+    console.error("Fehler beim Rendern der Suchergebnisse:", renderErr);
+    searchResults.innerHTML = emptyRow("Fehler beim Anzeigen der Ergebnisse.");
+  }
+}
+
+function resultRow(r){
+  const year = r.released ? new Date(r.released).getFullYear() : "—";
+  const img = r.background_image;
+  const thumb = img
+    ? `<img src="${img}" class="w-12 h-12 rounded-xl object-cover shrink-0">`
+    : `<div class="w-12 h-12 rounded-xl shrink-0 flex items-center justify-center font-bold text-[13px]" style="background:linear-gradient(145deg,#8a5cf6,#3b1e6b);">${initials(r.name)}</div>`;
+
+  const payload = encodeURIComponent(JSON.stringify(r));
+  return `
+  <div class="result-row glass rounded-2xl p-2.5 flex items-center gap-3 cursor-pointer" data-game="${payload}">
+    ${thumb}
+    <div class="flex-1 min-w-0">
+      <p class="text-[14px] font-bold truncate">${r.name}</p>
+      <p class="text-[12px] text-white/40 mt-0.5">${year}${r.metacritic ? ` · Metacritic ${r.metacritic}` : ""}</p>
+    </div>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8a8dfc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+  </div>`;
+}
+
+async function addGameFromRawg(r){
+  const existing = await db.games.get(r.id);
+  if(existing){
+    showToast(`„${r.name}“ ist schon in deiner Bibliothek`);
+    return;
+  }
+
+  showToast("Wird hinzugefügt …");
+
+  // Details nachladen (Entwickler, Genre, Beschreibung, Metacritic)
+  let dev = r.developers?.[0]?.name || "";
+  let genre = r.genres?.[0]?.name || "";
+  let description = "";
+  try{
+    const key = getRawgKey();
+    const detailRes = await fetch(`https://api.rawg.io/api/games/${r.id}?key=${encodeURIComponent(key)}`);
+    if(detailRes.ok){
+      const d = await detailRes.json();
+      dev = d.developers?.[0]?.name || dev;
+      genre = d.genres?.[0]?.name || genre;
+      description = (d.description_raw || "").slice(0, 600);
+    }
+  }catch(e){ /* Detailabruf optional — Basisdaten reichen notfalls aus */ }
+
+  const palette = FALLBACK_PALETTE[Math.abs(r.id) % FALLBACK_PALETTE.length];
+
+  await db.games.add({
+    id: r.id,
+    title: r.name,
+    dev,
+    genre,
+    description,
+    metacritic: r.metacritic || null,
+    status: "backlog",
+    rating: 0,
+    fav: false,
+    cover: palette,
+    image: r.background_image || null,
+    added: new Date().toISOString().slice(0,10),
+    isSeed: false
+  });
+
+  showToast(`✅ „${r.name}“ zur Bibliothek hinzugefügt`);
+  searchInput.value = "";
+  searchResults.innerHTML = "";
+  render();
+}
+
+// ===========================================================
+// START
+// ===========================================================
+(async function init(){
+  try{
+    if(typeof Dexie === "undefined"){
+      throw new Error("Dexie konnte nicht geladen werden (CDN-Problem).");
+    }
+    await seedIfEmpty();
+    await render();
+  }catch(e){
+    console.error("GameVault init error:", e);
+    const main = document.getElementById("main-scroll");
+    if(main){
+      const banner = document.createElement("div");
+      banner.className = "glass rounded-2xl p-4 mt-3 fade-in";
+      banner.innerHTML = `<p class="text-[13.5px] font-semibold" style="color:#ff453a;">⚠️ Datenbank konnte nicht geladen werden</p><p class="text-[12.5px] text-white/50 mt-1">Navigation und Suche funktionieren trotzdem — bitte Seite neu laden.</p>`;
+      main.prepend(banner);
+    }
+  }
+})();
+</script>
+</body>
+</html>
